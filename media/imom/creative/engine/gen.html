@@ -1,0 +1,215 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600&family=Silkscreen&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;background:#000}
+#stage{position:relative;width:360px;height:640px;overflow:hidden;background:#000;font-family:Inter,sans-serif}
+.abs{position:absolute}
+.bg{position:absolute;inset:0;width:360px;height:640px;object-fit:cover;display:block}
+.pix{position:absolute;left:0;right:0;text-align:center;font-family:Silkscreen,monospace;letter-spacing:.06em}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<script src="clips.js"></script>
+<script src="variants.js"></script>
+<script>
+const W = 360, H = 640;
+const clamp = v => Math.max(0, Math.min(1, v));
+const lerp = (a, b, u) => a + (b - a) * u;
+const pad = n => String(n).padStart(4, '0');
+const inOut = (t, a, b, f = 400) => clamp((t - a) / f) * (1 - clamp((t - (b - f)) / f));
+const VARIANTS = window.VARIANTS;
+
+const STILLS = {
+  pr1fog: { src: 'assets/pr1.jpg', filter: 'brightness(.74) contrast(1.15) saturate(.62) sepia(.16)', origin: '50% 38%' },
+  pr1sun: { src: 'assets/pr1sun.jpg', filter: 'brightness(.8) contrast(1.12) saturate(.72)', origin: '50% 45%' },
+  mirror: { src: 'assets/mirror.jpg', filter: 'brightness(.85) contrast(1.08)', origin: '45% 40%' },
+  coast: { src: 'assets/coast.jpg', filter: 'brightness(.76) contrast(1.12) saturate(.85)', origin: '50% 40%' }
+};
+const PHONE = ['tree', 'market', 'hang', 'write', 'wish'];
+function gradeFor(clip) {
+  if (PHONE.includes(clip)) return 'brightness(.8) contrast(1.14) saturate(.92)';
+  if (clip.startsWith('k_')) return 'brightness(.84) contrast(1.1) saturate(.9)';
+  return 'none';
+}
+const VRMAP = 'WWWWWFFFWWWWWFFFWWWWWFFFWWWWWFFFWWWWWFFFWWWWWWFFFF';
+const vign = `<div class="abs" style="inset:0;background:radial-gradient(ellipse at 50% 45%,rgba(0,0,0,0) 48%,rgba(0,0,0,.55) 100%)"></div>`;
+
+// shot: [clip, seconds, speed, startFrame, objectPosition]
+function timeline(v) {
+  const V = VARIANTS[v];
+  if (V._tl) return V._tl;
+  let s = 0; const shots = [];
+  const push = (a, extra = {}) => { const [clip, dur, speed, f0, pos] = a; shots.push(Object.assign({ clip, s, e: s + dur * 1000, speed: speed || 1, f0: f0 || 1, pos: pos || '50% 50%' }, extra)); s += dur * 1000; };
+  V.shots.forEach(a => push(a));
+  if (V.pr1) { push(['vr', 2.0], { vr: V.pr1 }); push(['pr1' + V.pr1, V.finLen || 7.1], { fin: true }); }
+  else push(V.fin, { fin: true });
+  const fin = shots[shots.length - 1];
+  V._tl = { shots, T2: shots[1].s, P: fin.s, total: s };
+  return V._tl;
+}
+function still(o, t, s, e, kb) {
+  const p = clamp((t - s) / (e - s));
+  return `<img class="bg" src="${o.src}" style="transform:scale(${lerp(kb[0], kb[1], p).toFixed(4)});transform-origin:${o.origin};filter:${o.filter}">` + vign;
+}
+function shotHTML(v, sh, t, extra = '') {
+  const V = VARIANTS[v], tl = timeline(v);
+  if (STILLS[sh.clip]) return still(STILLS[sh.clip], t, sh.s, sh.e, sh.fin ? [1, 1.1] : [1.02, 1.09]) + (V.dark && sh.fin ? '<div class="abs" style="inset:0;background:#02050c;opacity:.28"></div>' : '');
+  const n = CLIPS[sh.clip];
+  const fi = sh.f0 + Math.max(0, (t - sh.s) / 1000 * 24 * sh.speed);
+  const i = Math.max(1, Math.min(n, Math.floor(fi))), fr = fi - Math.floor(fi);
+  if (sh.vr) {
+    const k = Math.min(49, Math.floor((t - sh.s) / 1000 * 24));
+    if (VRMAP[k] === 'F') return still(STILLS['pr1' + sh.vr], t, sh.s, tl.total, [1.04, 1.1]);
+    if (i === 1) return `<img class="bg" src="assets/vr/0002.jpg">`;
+  }
+  const sc = sh.fin ? lerp(1.0, 1.07, clamp((t - sh.s) / (sh.e - sh.s))) : 1.02;
+  const st = `object-position:${sh.pos};filter:${gradeFor(sh.clip)};transform:scale(${sc.toFixed(4)});${extra}`;
+  let h = `<img class="bg" src="assets/${sh.clip}/${pad(i)}.jpg" style="${st}">`;
+  if (sh.speed < 1 && i < n && fr > 0.05) h += `<img class="bg" src="assets/${sh.clip}/${pad(i + 1)}.jpg" style="${st};opacity:${fr.toFixed(3)}">`;
+  return h + (gradeFor(sh.clip) !== 'none' ? vign : '');
+}
+
+// pixel logo build
+const GLYPHS = [
+  { ox: 0, oy: 0, rows: ['11111', '00100', '11111'] },
+  { ox: 99, oy: 0, rows: ['11111', '10101', '10101'] },
+  { ox: 0, oy: 63, rows: ['11111', '10001', '11111'] },
+  { ox: 99, oy: 63, rows: ['11111', '10101', '10101'] }
+];
+const LC = 18, LW = 189, LH = 117, LX = (W - LW) / 2, LY = (H - LH) / 2 - 6;
+const CELLS = [];
+GLYPHS.forEach(g => g.rows.forEach((row, r) => [...row].forEach((ch, c) => { if (ch === '1') CELLS.push({ x: LX + g.ox + c * LC, y: LY + g.oy + r * LC }); })));
+const logoImg = op => `<img src="assets/imom-stacked-white.svg" class="abs" style="left:${LX}px;top:${LY}px;width:${LW}px;height:${LH}px;opacity:${op.toFixed(3)}">`;
+function makeRng(sd) { let s = sd; return () => { s = (s * 9301 + 49297) % 233280; return s / 233280; }; }
+const PXCACHE = {};
+function pxData(v) {
+  if (PXCACHE[v]) return PXCACHE[v];
+  const rnd = makeRng(21 + Object.keys(VARIANTS).indexOf(v) * 17);
+  const pal = VARIANTS[v].xmasBars ? ['#00FF00', '#FF3B3B', '#F2F2EE', '#FFE14D'] : ['#00FF00', '#FFE14D', '#FF7AB8', '#00FF00'];
+  const cells = CELLS.map(() => ({ a: 150 + rnd() * 1300, bh: 18 + rnd() * 34, by: (rnd() - .5) * 60, col: pal[Math.floor(rnd() * 4)] }));
+  const stray = Array.from({ length: 14 }, () => ({ x: 20 + rnd() * 320, y: 60 + rnd() * 520, h: 14 + rnd() * 40, a: 100 + rnd() * 1500, d: 120 + rnd() * 260, col: pal[Math.floor(rnd() * 3)] }));
+  return (PXCACHE[v] = { cells, stray });
+}
+function pixelLayer(v, t) {
+  if (VARIANTS[v].logo === false) return '';
+  const u = t - timeline(v).T2;
+  if (u < 0 || u > 4600) return '';
+  const { cells, stray } = pxData(v);
+  let h = '';
+  const fr = Math.floor(t / (1000 / 24));
+  const cellsOn = 1 - clamp((u - 1850) / 250);
+  if (cellsOn > 0) cells.forEach((p, j) => {
+    const c = CELLS[j];
+    if (u < p.a) return;
+    if (u < p.a + 230) { h += `<div class="abs" style="left:${c.x + LC / 2 - 1.5}px;top:${(c.y + p.by).toFixed(1)}px;width:3px;height:${p.bh.toFixed(0)}px;background:${p.col};opacity:.9"></div>`; return; }
+    if (!(u < 1600 && ((fr * 7 + j * 13) % 23 === 0))) h += `<div class="abs" style="left:${c.x}px;top:${c.y}px;width:${LC}px;height:${LC}px;background:#F2F2EE;opacity:${(.85 * cellsOn).toFixed(3)}"></div>`;
+  });
+  stray.forEach(s => { if (u > s.a && u < s.a + s.d) h += `<div class="abs" style="left:${s.x.toFixed(0)}px;top:${s.y.toFixed(0)}px;width:3px;height:${s.h.toFixed(0)}px;background:${s.col};opacity:.85"></div>`; });
+  const svgOp = clamp((u - 1800) / 250) * 0.85 * (1 - clamp((u - 4000) / 550));
+  if (svgOp > 0) h += logoImg(svgOp);
+  return h;
+}
+function cutGlitch(v, sh, t) {
+  const k = 1 - clamp((t - sh.s) / 125);
+  let h = '';
+  for (let i = 0; i < 8; i++) {
+    const off = Math.sin(i * 12.9898 + t * .01) * 26 * k;
+    h += `<div class="abs" style="inset:0;clip-path:inset(${i * 80}px 0 ${640 - (i + 1) * 80}px 0);transform:translateX(${off.toFixed(1)}px)">${shotHTML(v, sh, t)}</div>`;
+  }
+  return h;
+}
+
+// outro: logo top-left and typewriter, always in the last 3.8s
+const OUT_LINES = ['Immersive', 'Museum', 'Of Madeira'];
+function outro(v, t) {
+  const { total } = timeline(v);
+  const o = t - (total - 7100);
+  let h = '';
+  const dark = clamp((o - 2900) / 900) * .5;
+  if (dark > 0) h += `<div class="abs" style="inset:0;background:#000;opacity:${dark.toFixed(3)}"></div>`;
+  if (o >= 3300) {
+    const u = clamp((o - 3300) / 420);
+    const L = 24, T = 74, w = 100, hh = 62;
+    if (u < 1) {
+      for (let i = 0; i < 6; i++) {
+        const off = Math.sin(i * 7.3 + t * .02) * 30 * (1 - u);
+        if ((Math.floor(t / 42) + i) % 3 !== 0 || u > .6) h += `<div class="abs" style="left:${L}px;top:${T}px;width:${w}px;height:${hh}px;clip-path:inset(${(i * hh / 6).toFixed(1)}px 0 ${(hh - (i + 1) * hh / 6).toFixed(1)}px 0);transform:translateX(${off.toFixed(1)}px)"><img src="assets/imom-stacked-white.svg" style="width:${w}px;height:${hh}px;display:block"></div>`;
+      }
+    } else h += `<img class="abs" src="assets/imom-stacked-white.svg" style="left:${L}px;top:${T}px;width:${w}px;height:${hh}px">`;
+    const typed = Math.max(0, Math.floor((o - 3850) / 55));
+    const totalCh = OUT_LINES.join('').length;
+    let left = typed, lines = '';
+    const ns = OUT_LINES.map(ln => { const n = Math.min(ln.length, left); left -= n; return n; });
+    const last = ns.reduce((acc, n, i) => n > 0 ? i : acc, 0);
+    OUT_LINES.forEach((ln, i) => {
+      const n = ns[i];
+      if (n <= 0 && i > 0) return;
+      const fresh = typed < totalCh ? ln.slice(Math.max(0, n - 2), n) : '';
+      const done = ln.slice(0, n - fresh.length);
+      const cursor = i === last && typed < totalCh ? '<span style="opacity:.9">|</span>' : '';
+      lines += `<div style="height:15px">${done}<span style="text-shadow:-1.5px 0 rgba(255,0,90,.85),1.5px 0 rgba(0,210,255,.85)">${fresh}</span>${cursor}</div>`;
+    });
+    if (o >= 3850) h += `<div class="abs" style="left:${L}px;top:${T + hh + 12}px;font-family:Inter,sans-serif;font-weight:600;font-size:12px;line-height:15px;color:#fff">${lines}</div>`;
+  }
+  const fade = clamp((t - (total - 700)) / 700);
+  if (fade > 0) h += `<div class="abs" style="inset:0;background:#000;opacity:${fade.toFixed(3)}"></div>`;
+  return h;
+}
+const smallText = (text, top, size, op) => op > 0 && text ? `<div class="pix" style="top:${top}px;font-size:${size}px;color:rgba(255,255,255,.9);opacity:${op.toFixed(3)}">${text}</div>` : '';
+
+// haiku: three lines appear one by one, held until the outro
+function haikuLayer(v, t) {
+  const V = VARIANTS[v]; if (!V.haiku) return '';
+  const { total } = timeline(v);
+  const endA = total - 4300;
+  let h = '';
+  const shade = inOut(t, 200, endA + 400, 600);
+  if (shade > 0) h += `<div class="abs" style="left:0;right:0;top:300px;height:340px;background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.55) 45%,rgba(0,0,0,.55));opacity:${shade.toFixed(3)}"></div>`;
+  h += smallText(V.label || 'CHRISTMAS HAIKU', 96, 11, inOut(t, 300, endA + 400, 500) * .85);
+  V.haiku.forEach((ln, i) => {
+    const a = 900 + i * 1900;
+    const op = inOut(t, a, endA + 400, 700);
+    if (op <= 0) return;
+    const fresh = clamp((t - a) / 500);
+    const rgb = (1 - fresh) * 2.2;
+    const sh = rgb > .1 ? `text-shadow:-${rgb.toFixed(2)}px 0 rgba(255,0,90,.8),${rgb.toFixed(2)}px 0 rgba(0,210,255,.8);` : 'text-shadow:0 1px 8px rgba(0,0,0,.45);';
+    h += `<div class="abs" style="left:28px;right:28px;top:${436 + i * 28}px;text-align:center;white-space:nowrap;font-family:Inter,sans-serif;font-weight:600;font-size:16px;line-height:22px;color:#fff;opacity:${op.toFixed(3)};transform:translateY(${((1 - fresh) * 6).toFixed(1)}px);${sh}">${ln}</div>`;
+  });
+  return h;
+}
+
+window.variants = Object.keys(VARIANTS);
+window.durations = Object.fromEntries(Object.keys(VARIANTS).map(k => [k, timeline(k).total]));
+window.renderAt = function (v, t) {
+  const V = VARIANTS[v], tl = timeline(v);
+  let sh = tl.shots[0];
+  tl.shots.forEach(s => { if (t >= s.s) sh = s; });
+  let h = '';
+  if (V.logo !== false && sh === tl.shots[1] && t < sh.s + 125) h += cutGlitch(v, sh, t);
+  else h += shotHTML(v, sh, t);
+  h += pixelLayer(v, t);
+  const e1 = tl.shots[0].e;
+  const eo = tl.total - 7100;
+  if (V.hook) {
+    const shade = Math.max(inOut(t, 0, e1 - 100, 300), V.end && V.end[0] ? inOut(t, Math.max(tl.P, eo) + 300, eo + 2900, 500) : 0);
+    if (shade > 0) h += `<div class="abs" style="left:0;right:0;top:0;height:240px;background:linear-gradient(rgba(0,0,0,.5),rgba(0,0,0,0));opacity:${shade.toFixed(3)}"></div>`;
+    h += smallText(V.hook[0], 96, 15, inOut(t, 300, e1 - 100));
+    h += smallText(V.hook[1], 124, 11, inOut(t, 700, e1 - 100) * .8);
+  }
+  if (V.end) {
+    const a = Math.max(tl.P, eo);
+    h += smallText(V.end[0], 96, 15, inOut(t, a + 500, eo + 2900, 500));
+    h += smallText(V.end[1], 124, 11, inOut(t, a + 900, eo + 2900, 500) * .8);
+  }
+  h += haikuLayer(v, t);
+  h += outro(v, t);
+  document.getElementById('stage').innerHTML = h;
+  return Promise.all(Array.from(document.images).map(im => im.complete ? 1 : new Promise(r => { im.onload = im.onerror = r; })));
+};
+</script>
+</body>
+</html>
